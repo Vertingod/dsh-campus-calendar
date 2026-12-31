@@ -33,7 +33,7 @@ function stripGroup(item) {
 
 const initial = () => ({
   version: 1,
-  profile: { major: '', year: '', province: '', interests: [], types: [] },
+  profile: { major: '', year: '', province: '', interests: [], types: [], goals: [] },
   favorites: [], reminders: [],
   items: [
     { id: 'demo-competition', title: '演示 · 大学生创新实践赛', category: 'competition', description: '用于展示如何维护赛事事项；不代表真实活动。', organizer: '演示主办方', eligibility: '请替换为官方规则', majors: [], interests: ['创新创业'], years: [], regions: [], registrationStatus: 'unknown', sourceUrl: '', verifiedAt: '', notes: '演示数据。请录入官方来源和核验日期后再标注为官方确认。', demo: true, nodes: [{ id: 'demo-registration', type: 'registration', start: monthStart(2), end: null, accuracy: 'month', confidence: 'predicted', note: '演示用时间窗，非真实安排：示意「只知道月份也能排进日历」。' }] },

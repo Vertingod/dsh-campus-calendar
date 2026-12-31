@@ -8,3 +8,6 @@ preview-server.err.log
 *.local.json
 Thumbs.db
 .DS_Store
+
+# Local drift-guard baseline and reports
+.drift-guard/

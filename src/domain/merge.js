@@ -229,6 +229,22 @@ export function buildMergedDataset(state, plans = []) {
     const cards = plan.ids.map(id => byId.get(id)).filter(Boolean)
     if (cards.length < 2) continue
     const merged = mergeCards(cards)
+    // 节点 ID 只在原事项内唯一。合并不同日期的节点时，只重命名冲突项。
+    const reserved = new Set(merged.nodes.map(node => node.id))
+    const used = new Set()
+    for (const node of merged.nodes) {
+      if (used.has(node.id)) {
+        const original = node.id
+        for (let index = 2; ; index++) {
+          const suffix = `-${index}`
+          const id = original.slice(0, 100 - suffix.length) + suffix
+          if (used.has(id) || reserved.has(id)) continue
+          node.id = id
+          break
+        }
+      }
+      used.add(node.id)
+    }
     delete merged.group
     replace.set(merged.id, merged)
     for (const card of cards) {

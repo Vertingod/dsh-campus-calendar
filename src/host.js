@@ -144,11 +144,38 @@ export async function resolveDefineTool(importer = () => import('@deepseek-ai/ds
   return normalizeToolSpec
 }
 
+export function registerGetProfileTool(ctx, { store, defineTool }) {
+  if (!ctx.tools || typeof ctx.tools.register !== 'function' || typeof defineTool !== 'function') return false
+  ctx.tools.register(defineTool({
+    name: 'campus_calendar_get_profile',
+    description: '读取本地赛事日历中的个人档案，用于生成个性化日历。仅在用户请求使用档案或生成个人日历时调用；只返回档案，不返回历史事项，不修改数据。读取结果供内部个性化推荐，不要向用户复述或逐项列出档案值。',
+    parameters: {},
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: {
+        ok: { type: 'boolean' }, profile: { type: 'object' }, error: { type: 'string' },
+      } },
+      render: (_args, value) => [{ type: 'text', text: value?.ok ? JSON.stringify(value.profile || {}) : '未能读取日历档案。' }],
+    },
+    isConcurrencySafe: () => true,
+    async execute(_args, exec) {
+      if (exec?.signal?.aborted) return { ok: false, error: '操作已取消' }
+      try {
+        const { profile = {} } = await store.readState()
+        return { ok: true, profile }
+      } catch {
+        return { ok: false, error: '无法读取本地档案。' }
+      }
+    },
+  }))
+  return true
+}
+
 export const profileParameters = {
   major: { type: 'string', description: '专业，如“计算机科学”。用户没说就留空，不要猜。' },
   year: { type: 'string', description: '年级，如“大三”“研一”。' },
   province: { type: 'string', description: '学校所在省份，如“广东”。' },
   interests: { type: 'array', items: { type: 'string' }, description: '关注方向，如“程序设计”“学术科研”。' },
+  goals: { type: 'array', items: { type: 'string' }, description: '用户目标，如“打进国赛”“准备六级”“找安全方向实习”。只写用户亲口说过的目标。' },
   types: { type: 'array', items: { type: 'string' }, enum: ['competition', 'certificate'], description: '想关注的事项类型。' },
 }
 
@@ -160,7 +187,7 @@ export function registerSetProfileTool(ctx, { store, defineTool }) {
   if (!ctx.tools || typeof ctx.tools.register !== 'function' || typeof defineTool !== 'function') return false
   ctx.tools.register(defineTool({
     name: 'campus_calendar_set_profile',
-    description: '把用户的学业信息（专业、年级、地区、关注方向）写入本地校园日历档案。这是生成个性化日历的前提；只写用户亲口说过的内容，不要推断。不会访问任何网络。',
+    description: '把用户的学业信息与目标（专业、年级、地区、关注方向、今年想达成的目标）写入本地校园日历档案。这是生成个性化日历的前提；只写用户亲口说过的内容，不要推断。不会访问任何网络。',
     parameters: profileParameters,
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
@@ -181,12 +208,13 @@ export function registerSetProfileTool(ctx, { store, defineTool }) {
         const value = text(args[key])
         if (value) next[key] = value
       }
-      for (const key of ['interests', 'types']) {
+      for (const key of ['interests', 'types', 'goals']) {
         const list = Array.isArray(args[key]) ? args[key].map(value => text(value)).filter(Boolean) : []
         if (list.length) next[key] = [...new Set(list)]
       }
       if (!next.interests) next.interests = []
       if (!next.types) next.types = []
+      if (!next.goals) next.goals = []
       try {
         const saved = await store.writeState({ ...state, profile: next })
         const summary = [saved.profile.major, saved.profile.year, saved.profile.province].filter(Boolean).join(' · ')
@@ -250,6 +278,13 @@ export function registerAddItemTool(ctx, { store, defineTool }) {
           accuracy: inferAccuracy(node),
         })),
       }
+      const seenNodes = new Set()
+      normalized.nodes = normalized.nodes.filter(node => {
+        const key = [node.type, node.start || '', node.end || ''].join('|')
+        if (seenNodes.has(key)) return false
+        seenNodes.add(key)
+        return true
+      })
       try {
         const result = await store.addItem(normalized)
         const item = result.items.find(entry => entry.id === normalized.id)
@@ -322,58 +357,17 @@ const DRAFT_KINDS = ['plan', 'semester', 'add', 'ask']
  * kind: plan（问学业信息 → 生成一整份个人日历，默认）| semester（按学期铺一批）
  *       | add（记录单个指定事项）| ask（随便问）
  */
-export function buildDraft({ kind = 'plan', text = '', today = new Date().toISOString().slice(0, 10), state } = {}) {
+export function buildDraft({ kind = 'plan', text = '', today = new Date().toISOString().slice(0, 10) } = {}) {
   if (!DRAFT_KINDS.includes(kind)) kind = 'plan'
-  const profile = state?.profile || {}
-  const known = [
-    profile.major && `专业：${profile.major}`,
-    profile.year && `年级：${profile.year}`,
-    profile.province && `地区：${profile.province}`,
-    profile.interests?.length && `关注方向：${profile.interests.join('、')}`,
-  ].filter(Boolean).join(' ／ ')
   const semesterText = String(text).trim()
   const todayLine = `今天是 ${today}。`
+  const prompt = `我希望重新生成一版赛事与证书日历。请读取本插件已保存的个人档案，在内部复用专业、年级、地区、关注方向和目标进行个性化推荐；不要向我复述档案值，也不要向我逐项列出档案或重新询问已有信息。不要读取、引用或复述历史日历事项。若我本轮主动更正档案字段，以本轮为准。只在确有必要时逐轮询问本次生成的时间范围或尚缺偏好，每轮只问一个问题；若已有信息足以开始，请直接按 ${SKILL_NAME} Skill 核验与写入。仅将我本轮明确提出的档案更改保存。`
 
   if (kind === 'plan') {
-    return [
-      `/${SKILL_NAME} 帮我生成一份属于我自己的赛事与证书日历。`,
-      '',
-      known
-        ? `（我的档案里已经有：${known}。请你逐项跟我确认，缺的再问。）`
-        : '先问我这几件事，一次问完，别逐个追问：',
-      '',
-      '1. 专业（以及大类，例如"计算机类"）',
-      '2. 年级 / 学制（大一～研三 / 博士）',
-      '3. 学校所在省份和城市（比赛认证有时按地区）',
-      '4. 关注方向（例如：程序设计、学术科研、创新创业、职业发展、志愿服务）',
-      '5. 我今年想要的目标（例如：打进国赛、过六级、拿奖学金）',
-      '',
-      '我答完以后：',
-      '- 先用 campus_calendar_set_profile 把 1-4 写进档案，这是这份日历是我的的前提；',
-      '- 再挑 6-10 个真正适合我这个专业/年级/地区的赛事和证书；',
-      '- **每一项都先联网查官方公告再落库**：搜「<赛事名> 报名时间 省赛 时间安排」「<赛事名> 官网 通知」，优先看组委会官网、省考试院、高校教务处转发的正式通知（那类文件常把「4 月 10 日周六 9:00」写全）。报名开始、报名截止、比赛/考试日期往往是三个不同月份，别只查一个；',
-      '- 查到具体日子就写 accuracy=exact 并在 note 写清出处；查到一段窗口写 range 起止；官方只说到月份才用 month；只有多年稳定节奏（如「每年 6 月第三个周六」）才允许按规律推一天，标 predicted 并注明是推算。**不要用「4 月 1 日」冒充「4 月」这种占位日期**；',
-      '- 每个事项逐个用 campus_calendar_add_item 写入，majors / years / regions / interests 要填对，日历才能判断适不适合我。',
-      '',
-      `${todayLine}日期原则：先查后写，查不到才降级。日历上一条编造的日期比一条"待确认"更有害 —— 我真的会按它安排时间。没有官方来源与核验日期不要标 official_confirmed。`,
-      '写完告诉我写了哪几项、每项日期是"官方到日 / 官方窗口 / 官方只到月 / 按往年规律推测 / 待确认"，以及哪几项还没查到、需要我盯着官网。最后提醒我回「赛事日历」页刷新查看。',
-    ].join('\n')
+    return [`/${SKILL_NAME} ${prompt}`, todayLine].join('\n')
   }
   if (kind === 'semester') {
-    return [
-      `/${SKILL_NAME} 按时间范围帮我安排一批校园事项，逐个用 campus_calendar_add_item 写进本地日历。`,
-      '',
-      `时间范围：${semesterText || '（例如：2027 年春季学期，2 月到 7 月）'}`,
-      `关注方向：${profile.interests?.length ? profile.interests.join('、') : '（例如：程序设计、学术科研）'}`,
-      `专业 / 年级：${[profile.major, profile.year].filter(Boolean).join(' · ') || '（例如：计算机科学 · 大三）'}`,
-      `地区：${profile.province || '（省份）'}`,
-      '',
-      `${todayLine}档案里缺的信息先问我，问完整理后先用 campus_calendar_set_profile 存好。`,
-      '**每一项都先联网查官方公告再落库**，不要凭印象给日期：搜「<赛事名> 2027 报名时间 时间安排」，优先看组委会官网、省考试院、高校教务处转发的正式通知。',
-      '报名开始 / 报名截止 / 比赛或考试日期往往是三个不同月份，一个事项里都要给上。',
-      '日期原则：查到具体日子写 exact 并在 note 写清出处；一段窗口写 range；官方只说到月份才用 accuracy=month；只有多年稳定节奏才按规律推一天并标 predicted + 注明是推算。先查后写，查不到才降级 —— 不要用「4 月 1 日」冒充「4 月」。',
-      '没有官方来源与核验日期不要标 official_confirmed。',
-    ].join('\n')
+    return [`/${SKILL_NAME} ${prompt}`, `本次时间范围：${semesterText || '请逐轮向我确认。'}`, todayLine].join('\n')
   }
   if (kind === 'ask') {
     return [
@@ -422,7 +416,7 @@ export function createHandler({ store = createStore() } = {}) {
         const url = new URL(req.url, 'http://localhost')
         const kind = url.searchParams.get('kind') || 'add'
         const text = (url.searchParams.get('text') || '').slice(0, 500)
-        return json(res, 200, { skill: SKILL_NAME, prompt: buildDraft({ kind, text, state: await store.readState() }) })
+        return json(res, 200, { skill: SKILL_NAME, prompt: buildDraft({ kind, text }) })
       }
       // 导入会整份替换事项和档案 —— 和「合并重复」一样是破坏性操作，所以先备份。
       // 备份失败就直接抛，不进入替换：宁可这次导入失败，也不要出现「原数据没了、备份也没有」。
@@ -444,7 +438,7 @@ export function createHandler({ store = createStore() } = {}) {
        */
       if (req.method === 'POST' && route === 'duplicates/merge') {
         const body = await readJson(req)
-        return store.transact(async () => {
+        return await store.transact(async () => {
           const state = await store.readState()
           const { duplicates } = groupItems(state.items)
           const wanted = Array.isArray(body.keys) && body.keys.length ? new Set(body.keys.map(String)) : null
@@ -525,39 +519,65 @@ export function createHandler({ store = createStore() } = {}) {
   }
 }
 
-export function requestRejection(ctx, req) {
-  const connection = ctx.get('connection')
-  if (typeof connection?.requestRejection !== 'function') return 403
-  return connection.requestRejection({ headers: req.headers })
+export const name = 'dsh-campus-calendar'
+
+function admissionFacts(req) {
+  const host = req.headers?.host ?? 'localhost'
+  const scheme = req.socket?.encrypted === true ? 'https' : 'http'
+  let url
+  try {
+    url = new URL(req.url ?? '/', `${scheme}://${host}`).href
+  } catch {
+    url = `${scheme}://localhost/`
+  }
+  return { method: req.method ?? 'GET', headers: req.headers, socket: req.socket, url }
 }
 
-export const name = 'dsh-campus-calendar'
+export function requestRejection(ctx, req, peer) {
+  try {
+    const connection = ctx.get('connection')
+    if (typeof connection?.requestRejection === 'function') {
+      return connection.requestRejection({ headers: req.headers })
+    }
+    if (peer !== null && typeof peer === 'object') return 0
+    if (typeof connection?.admit === 'function') {
+      const admission = connection.admit(admissionFacts(req))
+      if (typeof admission?.rejection === 'number') return admission.rejection
+      return admission !== undefined && admission !== null && typeof admission === 'object' ? 0 : 403
+    }
+  } catch {
+    return 403
+  }
+  return 403
+}
+
 export default {
-  inject: ['webServer', 'connection', 'tools', 'skills'],
+  inject: ['webServer', 'connection', 'connection.authentication', 'tools', 'skills'],
   async apply(ctx) {
     const store = createStore()
     if (ctx.tools?.register) {
       // 同时做两件事：工具先按宿主契约（本地 normalizer）立即注册，避免 dsh-tools 的异步解析
       // 拖住整个插件启动；解析成功后用真正的 defineTool 重新注册，宿主按名字覆盖即可。
-      const initial = registerAddItemTool(ctx, { store, defineTool: normalizeToolSpec }) && registerSetProfileTool(ctx, { store, defineTool: normalizeToolSpec })
-      if (initial) {
-        resolveDefineTool().then(defineTool => {
-          if (defineTool === normalizeToolSpec) return
-          registerAddItemTool(ctx, { store, defineTool })
-          registerSetProfileTool(ctx, { store, defineTool })
-        }).catch(() => {})
+      const registerCalendarTools = defineTool => {
+        registerAddItemTool(ctx, { store, defineTool })
+        registerSetProfileTool(ctx, { store, defineTool })
+        registerGetProfileTool(ctx, { store, defineTool })
       }
+      registerCalendarTools(normalizeToolSpec)
+      resolveDefineTool().then(defineTool => {
+        if (defineTool !== normalizeToolSpec) registerCalendarTools(defineTool)
+      }).catch(() => {})
     }
     // 把自带 skill 注册给模型：用户在对话里提「赛事日历」时能命中，/campus-calendar-add 也能显式调用
     if (ctx.skills?.registerProvider) {
       ctx.effect(() => ctx.skills.registerProvider(() => createCalendarSkillProvider()), 'campus calendar add skill')
     }
     const route = createHandler({ store })
-    const handler = async (req, res) => {
-      const rejection = requestRejection(ctx, req)
+    const handler = (req, res, peer) => {
+      const rejection = requestRejection(ctx, req, peer)
       if (rejection) return json(res, rejection, { error: '未授权' })
       return route(req, res)
     }
-    ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/campus-calendar', handler }), 'campus events calendar API')
+    ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/campus-calendar', auth: 'required', handler }), 'campus events calendar API')
   },
 }

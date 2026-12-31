@@ -25,6 +25,38 @@ function host(initial = fixture) {
   }
 }
 
+test('event detail exposes confirmed deletion with an undo notice', async () => {
+  const calls = []
+  const initial = structuredClone(fixture)
+  initial.items[1].demo = false
+  const originalConfirm = globalThis.window?.confirm
+  const view = await mountClient(async (url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body })
+    return jsonResponse(initial)
+  })
+  const { document } = view
+  window.confirm = () => true
+  try {
+    await waitFor(() => document.querySelector('.cc-calendar'))
+    // 固定夹具的日期是 2026-11-20；运行测试时系统月份可能已经变化。
+    await view.update(() => click(document.querySelector('[aria-label="上个月"]')))
+    await waitFor(() => document.querySelector('.cc-calendar'))
+    const chip = [...document.querySelectorAll('.cc-chip')].find(entry => !entry.classList.contains('demo'))
+    await view.update(() => click(chip))
+    await waitFor(() => document.querySelector('[role="dialog"]'))
+    const remove = document.querySelector('[aria-label="删除事项"]')
+    assert.ok(remove, '详情页应有明确的删除入口')
+    await view.update(() => click(remove))
+    await waitFor(() => !document.querySelector('[role="dialog"]'))
+    assert.ok(calls.some(call => call.method === 'DELETE' && call.url.includes('/items/')))
+    assert.match(document.querySelector('.cc-undo')?.textContent || '', /8 秒内可以撤销/)
+    assert.ok(findButton(document.querySelector('.cc-undo'), '撤销'))
+  } finally {
+    window.confirm = originalConfirm
+    await view.unmount()
+  }
+})
+
 test('calendar adds a typed competition event in the selected-day sidebar', async () => {
   const calls = []
   let state = structuredClone(fixture)
@@ -83,7 +115,14 @@ test('built DSH client registers the main page and renders usable navigation and
   const timelineRow = [...document.querySelectorAll('.cc-tl-row')].find(row => row.textContent.includes('示例 · 有日期事项'))
   assert.ok(timelineRow, '时间轴应列出有日期的事项')
   assert.match(timelineRow.textContent, /11月20日/)
+  const pointer = type => timelineRow.dispatchEvent(new document.defaultView.PointerEvent(type, { bubbles: true, pointerType: 'mouse' }))
+  await view.update(() => pointer('pointerover'))
+  assert.match(document.querySelector('.cc-hover-card').textContent, /示例 · 有日期事项/)
+  await view.update(() => pointer('pointerout'))
+  assert.equal(document.querySelector('.cc-hover-card'), null)
+  await view.update(() => pointer('pointerover'))
   await view.update(() => click(timelineRow))
+  assert.equal(document.querySelector('.cc-hover-card'), null)
   await waitFor(() => document.querySelector('[role="dialog"]'))
   assert.match(document.querySelector('[role="dialog"]').textContent, /报名截止/)
   await view.update(() => click(document.querySelector('[aria-label="关闭详情"]')))
@@ -98,6 +137,8 @@ test('built DSH client registers the main page and renders usable navigation and
   await waitFor(() => document.querySelector('[role="dialog"]'))
 
   const dialog = document.querySelector('[role="dialog"]')
+  assert.ok(dialog.querySelector('.cc-scroll-title-calligraphy')?.textContent.trim(), '卷面应有赛事简称')
+  assert.equal(dialog.querySelector('#cc-detail-title').textContent, '示例 · 有日期事项')
   assert.match(dialog.textContent, /11月20日/)
   assert.match(dialog.textContent, /这条是演示数据/)
   assert.match(dialog.textContent, /演示记录无官方来源/)
@@ -137,9 +178,11 @@ test('undated items are listed as 日期未知 and never placed on a calendar da
   assert.match(timelineRow.querySelector('.cc-confidence').textContent, /未知|待确认|演示/)
   assert.match(document.querySelector('.cc-tl-row.dated').textContent, /11月20日/)
 
-  await view.update(() => click(findButton(document.querySelector('.cc-segment'), '月历')))
-  await waitFor(() => document.querySelector('.cc-calendar'))
-  await waitFor(() => document.querySelectorAll('.cc-agenda-row').length > 0, '议程没有渲染')
+   await view.update(() => click(findButton(document.querySelector('.cc-segment'), '月历')))
+   await waitFor(() => document.querySelector('.cc-calendar'))
+   await view.update(() => click(document.querySelector('[aria-label="上个月"]')))
+   await waitFor(() => document.querySelector('.cc-calendar'))
+   await waitFor(() => document.querySelectorAll('.cc-agenda-row').length > 0, '议程没有渲染')
   assert.equal(document.querySelectorAll('.cc-chip').length, 1, '只有有日期的事项可以进入月历格')
   // 月历格只放得下简称：文字是「示例」而不是全名，全名与全角标签留在 title / aria-label 里
   assert.match(document.querySelector('.cc-chip').title, /示例 · 有日期事项/)
@@ -556,7 +599,7 @@ test('问 Agent 按钮开新对话并填入草稿，不直接发送', async () =
   const view = await mountClient(async (url, options = {}) => {
     if (url.includes('/campus-calendar/draft')) {
       drafts.push(url)
-      return jsonResponse({ skill: 'campus-calendar-add', prompt: '/campus-calendar-add 帮我把下面这件事记到赛事日历：\n\n事项：' })
+      return jsonResponse({ skill: 'campus-calendar-add', prompt: '/campus-calendar-add 请先确认档案，再一次问一个问题生成新一版。' })
     }
     return jsonResponse(fixture)
   }, { workspace: { startSession(...args) { started.push(args) } } })
@@ -571,6 +614,8 @@ test('问 Agent 按钮开新对话并填入草稿，不直接发送', async () =
   assert.match(drafts[0], /kind=plan/, '主按钮应走「问学业信息 → 生成日历」')
   assert.equal(started[0][0], undefined)
   assert.match(started[0][1].prompt, /^\/campus-calendar-add /)
+  assert.match(started[0][1].prompt, /确认档案.*一个问题/)
+  assert.doesNotMatch(started[0][1].prompt, /已在日历|不要重复添加已有赛事/)
   assert.equal(started[0][1].whenDraftExists, 'replace', '已有草稿时应替换而不是拒绝')
   await waitFor(() => bodyText(document).includes('已在新对话里填好草稿'))
 

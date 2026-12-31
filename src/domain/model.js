@@ -185,7 +185,7 @@ export function validateDataset(input, maxBytes = 2 * 1024 * 1024) {
   if (!input.profile || typeof input.profile !== 'object' || Array.isArray(input.profile)) errors.push('profile 必须是对象')
   else {
     for (const field of ['major', 'year', 'province']) if (input.profile[field] !== undefined && !text(input.profile[field], 100)) errors.push(`profile.${field} 必须是字符串`)
-    for (const field of ['interests', 'types']) if (input.profile[field] !== undefined && (!Array.isArray(input.profile[field]) || input.profile[field].some(value => !text(value, 100)))) errors.push(`profile.${field} 必须是字符串列表`)
+    for (const field of ['interests', 'types', 'goals']) if (input.profile[field] !== undefined && (!Array.isArray(input.profile[field]) || input.profile[field].some(value => !text(value, 100)))) errors.push(`profile.${field} 必须是字符串列表`)
   }
   if (!Array.isArray(input.items)) errors.push('items 必须是列表')
   else {

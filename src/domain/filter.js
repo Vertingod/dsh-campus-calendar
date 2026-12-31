@@ -82,10 +82,15 @@ export function spanDays(from, to) {
 export function buildMonthIndex(items = [], month = new Date()) {
   const { startKey, endKey } = monthGridBounds(month)
   const index = new Map()
+  const seen = new Map()
   const push = (key, item, node, edge) => {
     if (key < startKey || key > endKey) return
     const rows = index.get(key) || []
-    if (rows.some(row => row.item.id === item.id && row.node.id === node.id && row.edge === edge)) return
+    const occurrence = [item.id, key, node.type || '', node.start || '', node.end || ''].join('|')
+    const seenForDay = seen.get(key) || new Set()
+    if (seenForDay.has(occurrence)) return
+    seenForDay.add(occurrence)
+    seen.set(key, seenForDay)
     rows.push({ item, node, edge })
     index.set(key, rows)
   }
@@ -129,7 +134,7 @@ export function monthFloating(items = [], month = new Date()) {
         kind = spanDays(from, to) >= ROLLING_YEAR_DAYS ? 'year' : 'span'
       }
       if (!kind) continue
-      const key = `${item.id}:${node.id}`
+      const key = [item.id, kind, from || '', to || '', node.type || ''].join('|')
       if (seen.has(key)) continue
       seen.add(key)
       rows.push({ item, node, edge: null, kind })

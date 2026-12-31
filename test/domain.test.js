@@ -4,6 +4,8 @@ import { validateItem, validateDataset } from '../src/domain/model.js'
 import { buildMonthIndex, filterItems, scoreFit } from '../src/domain/filter.js'
 import { confidenceLabel } from '../src/domain/model.js'
 import { toIcs } from '../src/domain/ics.js'
+import { mergeCards } from '../src/domain/merge.js'
+
 
 const base = {
   id: 'entry-1', title: '示例赛事', category: 'competition',
@@ -11,6 +13,26 @@ const base = {
   nodes: [{ id: 'node-1', type: 'registration', start: '2027-03-01', end: '2027-03-08',
     confidence: 'official_confirmed', note: '' }],
 }
+
+test('merging duplicate events keeps distinct dates and drops only exact same type/date nodes', () => {
+  const left = {
+    id: 'left', title: '强网杯（网络安全）', category: 'competition',
+    nodes: [{ id: 'a', type: 'competition', start: '2027-10-03', confidence: 'unknown' }],
+  }
+  const right = {
+    id: 'right', title: '强网杯', category: 'competition',
+    nodes: [
+      { id: 'b', type: 'competition', start: '2027-10-03', confidence: 'official_confirmed' },
+      { id: 'c', type: 'registration_deadline', start: '2027-09-01', confidence: 'predicted' },
+    ],
+  }
+  const merged = mergeCards([left, right])
+  assert.equal(merged.nodes.length, 2)
+  assert.deepEqual(merged.nodes.map(node => [node.type, node.start]).sort(), [
+    ['competition', '2027-10-03'], ['registration_deadline', '2027-09-01'],
+  ])
+  assert.equal(merged.nodes.find(node => node.type === 'competition').confidence, 'official_confirmed')
+})
 
 test('memo category accepts a single dated note without event metadata', () => {
   const memo = { id: 'memo-1', title: '提交材料', category: 'memo', memoLevel: 4, description: '带学生证', nodes: [{ id: 'memo-node-1', type: 'other', start: '2026-11-12', end: null, accuracy: 'exact', confidence: 'unknown' }] }
@@ -92,6 +114,12 @@ test('dataset rejects invalid profile fields instead of persisting arbitrary val
   assert.equal(result.ok, false)
 })
 
+test('dataset accepts and validates user goals in profile', () => {
+  const state = { version: 1, profile: { goals: ['准备六级'] }, items: [], favorites: [], reminders: [] }
+  assert.equal(validateDataset(state).ok, true)
+  assert.equal(validateDataset({ ...state, profile: { goals: '准备六级' } }).ok, false)
+})
+
 test('dataset rejects JSON payload above the configured limit', () => {
   assert.equal(validateDataset({ version: 1, profile: {}, items: [], favorites: [], reminders: [] }, 20).ok, false)
 })
@@ -113,16 +141,16 @@ test('filters compose and suitability reports profile match reasons', () => {
 
 test('month date index only marks the first and last day of a multi-day window', () => {
   const items = [
-    { id: 'one', title: 'One day', nodes: [{ id: 'a', start: '2026-11-20', end: null }] },
+    { id: 'one', title: 'One day', nodes: [{ id: 'a', type: 'exam', start: '2026-11-20', end: null }] },
     { id: 'range', title: 'Range', nodes: [{ id: 'b', start: '2026-11-19', end: '2026-11-21' }] },
     { id: 'unknown', title: 'Unknown', nodes: [{ id: 'c', start: null, end: null }] },
-    { id: 'duplicate', title: 'Two nodes', nodes: [{ id: 'd', start: '2026-11-20', end: null }, { id: 'e', start: '2026-11-20', end: null }] },
+    { id: 'duplicate', title: 'Two nodes', nodes: [{ id: 'd', type: 'exam', start: '2026-11-20', end: null }, { id: 'e', type: 'exam', start: '2026-11-20', end: null }] },
   ]
   const index = buildMonthIndex(items, new Date(2026, 10, 1))
   assert.equal(index.get('2026-11-18')?.length || 0, 0)
   // 起始日是一个标签（带 start 边缘），中间的日子不再逐天成片染色
   assert.deepEqual(index.get('2026-11-19').map(({ item, edge }) => [item.id, edge]), [['range', 'start']])
-  assert.equal(index.get('2026-11-20').length, 3, '一天 + 同一天两个节点都在 20 日')
+  assert.equal(index.get('2026-11-20').length, 2, '同一事项同一天重复节点只保留一次')
   assert.deepEqual(index.get('2026-11-21').map(({ item, edge }) => [item.id, edge]), [['range', 'end']])
   assert.equal(index.get('2026-11-22')?.length || 0, 0)
   assert.equal([...index.values()].flat().some(({ item }) => item.id === 'unknown'), false)
@@ -130,11 +158,11 @@ test('month date index only marks the first and last day of a multi-day window',
 
 test('month-precision nodes stay out of the grid and surface as floating rows instead', async () => {
   const { monthFloating } = await import('../src/domain/filter.js')
-  const items = [{ id: 'month', title: 'March exam', nodes: [{ id: 'n', type: 'exam', start: '2027-03-01', end: null, accuracy: 'month', confidence: 'predicted', note: '往年三月' }] }]
+  const items = [{ id: 'month', title: 'March exam', nodes: [{ id: 'n', type: 'exam', start: '2027-03-01', end: null, accuracy: 'month', confidence: 'predicted', note: '往年三月' }, { id: 'n-copy', type: 'exam', start: '2027-03-01', end: null, accuracy: 'month', confidence: 'predicted', note: '往年三月' }] }]
   const index = buildMonthIndex(items, new Date(2027, 2, 1))
   assert.deepEqual([...index.keys()], [], '只知道月份时不再编出 1 号和月末这两天')
   const floating = monthFloating(items, new Date(2027, 2, 1))
-  assert.equal(floating.length, 1, '月份精度的事项要能被「档期未定」条接住，不能凭空消失')
+  assert.equal(floating.length, 1, '同一事项同一月份的重复节点只显示一次')
   assert.equal(floating[0].item.id, 'month')
   assert.deepEqual(monthFloating(items, new Date(2027, 4, 1)), [], '别的月份不显示')
 })

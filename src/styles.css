@@ -119,7 +119,7 @@
 
 /* ---------- 月份头 ---------- */
 .cc-month-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:18px 0 6px}
-.cc-month-head h2{margin:0;font-size:22px;font-weight:600;letter-spacing:.01em}
+.cc-month-head h2{margin:0;font-family:"LXGW Neo ZhiSong","STZhongsong","Songti SC",serif;font-size:22px;font-weight:600;letter-spacing:.01em}
 .cc-month-head p{margin:3px 0 0;color:var(--cc-muted);font-size:12px}
 .cc-calendar-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0 12px}
 /* 字号档位（紧凑 / 标准 / 宽松）：只有月历格跟着变，其余界面不受影响 */
@@ -175,6 +175,27 @@
 .cc-year-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
 .cc-year-day{position:relative;display:grid;place-items:center;aspect-ratio:1;min-width:0;padding:0;border:0;border-radius:4px;background:none;color:var(--cc-muted);font-size:9.5px;font-variant-numeric:tabular-nums;line-height:1;transition:background-color var(--cc-fast) ease,color var(--cc-fast) ease}
 .cc-year-day.empty{background:none;pointer-events:none}
+/* 年度赛历与月历共享纸面、墨色与青绿强调色。 */
+.cc-year{container-type:inline-size}
+.cc-year .cc-year-head{background:color-mix(in srgb,var(--cc-green-soft) 60%,var(--cc-surface));color:var(--cc-ink);box-shadow:inset 0 0 0 1px var(--cc-line);border-radius:8px;padding:clamp(16px,3%,28px);gap:16px;align-items:flex-start}
+.cc-year-head>div:first-child{flex:1 1 300px;min-width:0}
+.cc-annual-kicker{font-size:12px;letter-spacing:.1em;color:var(--cc-green);font-weight:600}
+.cc-year .cc-year-head h2{font:750 clamp(32px,5cqi,54px)/1.13 cc-geist,system-ui,sans-serif;letter-spacing:-.045em;margin:4px 0}
+.cc-year .cc-year-head p{color:var(--cc-body);font-size:12px}
+.cc-year .cc-year-actions button{background:var(--cc-surface);color:var(--cc-body);border-color:var(--cc-line-strong);box-shadow:none}
+.cc-year .cc-year-actions button:hover{color:var(--cc-green);background:var(--cc-teal-soft)}
+.cc-annual-strip{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));max-width:430px;margin:10px 0 6px;gap:3px}
+.cc-year .cc-annual-strip button{display:flex;height:48px;flex-flow:column;justify-content:flex-end;align-items:stretch;border:0;background:transparent;color:var(--cc-body);padding:2px;gap:3px;font:12px cc-geist,system-ui,sans-serif}
+.cc-annual-strip small{font:inherit}.cc-annual-strip i{display:block;background:var(--cc-line-strong)}.cc-annual-strip i[data-active=true]{background:var(--cc-teal)}.cc-year .cc-annual-strip button:hover{background:var(--cc-teal-soft)}
+.cc-year .cc-year-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,178px),1fr));gap:12px}
+.cc-year .cc-year-month{display:grid;grid-template-columns:auto 1fr;align-content:start;align-items:center;gap:8px 4px;border-radius:6px;padding:12px;background:var(--cc-surface)}
+.cc-year .cc-year-month.current{border-top:3px solid var(--cc-green);padding-top:10px}
+.cc-year .cc-year-label{justify-self:start;color:var(--cc-ink);font:650 18px/1.5 cc-geist,system-ui,sans-serif;padding:0 3px}
+.cc-annual-count{justify-self:end;font-size:11px;color:var(--cc-muted)}.cc-annual-count[data-active=true]{font-weight:650;color:var(--cc-green)}
+.cc-annual-week,.cc-year .cc-year-days{grid-column:1/-1;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center}
+.cc-annual-week{color:var(--cc-muted);border-block-start:1px solid var(--cc-line);padding-top:8px;font-size:11px}
+.cc-year .cc-year-day{aspect-ratio:auto;min-height:24px;font:500 12px/1.2 cc-geist,system-ui,sans-serif}.cc-year .cc-year-day.has-events{font-weight:750}
+@container(max-width:400px){.cc-year .cc-year-actions{flex-wrap:wrap}.cc-year .cc-year-grid{grid-template-columns:1fr}}
 .cc-year-day.has-events{background:var(--cc-l1);color:var(--cc-ink);font-weight:600;cursor:pointer}
 .cc-year-day.has-events[data-level="2"]{background:var(--cc-l2)}
 .cc-year-day.has-events[data-level="3"]{background:var(--cc-l3)}
@@ -184,7 +205,7 @@
 .cc-weekdays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));padding:6px 0 0;border-bottom:1px solid var(--cc-line)}
 .cc-weekdays span{padding:6px 8px;text-align:right;color:var(--cc-muted);font-size:10.5px;letter-spacing:.06em}
 .cc-weekdays span.weekend{color:var(--cc-muted)}
-.cc-grid{display:grid;grid-template-columns:repeat(7,minmax(78px,1fr));grid-auto-rows:minmax(92px,auto);background:var(--cc-line);gap:1px}
+.cc-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:minmax(92px,auto);background:var(--cc-line);gap:1px}
 .cc-day{position:relative;display:flex;flex-direction:column;gap:3px;padding:6px 6px 8px;background:var(--cc-surface);min-width:0;transition:background-color var(--cc-fast) ease}
 /* 有安排的日子必须一眼看出来：整格铺色 + 左侧竖条，而不是只在顶部留一层几乎看不见的渐变。
    以前 4 档色只染顶部 62%，截图上等于没上色，用户的原话是「看不出重点」。 */
@@ -207,13 +228,23 @@
 .cc-day-add svg{width:11px;height:11px}
 .cc-day:hover .cc-day-add,.cc-day-add:focus-visible{opacity:1;transform:none}
 .cc-day-add:hover{border-color:var(--cc-teal);color:var(--cc-green);background:var(--cc-teal-soft)}
-.cc-day-events{display:flex;flex-direction:column;gap:3px;min-height:0;overflow:hidden}
+.cc-day-events{display:flex;flex-flow:row wrap;align-items:flex-start;gap:2px;min-height:0;min-width:0}
+.cc-day .cc-day-events .cc-chip{flex:0 1 auto;width:auto;max-width:100%;min-width:20px;align-items:center;flex-direction:column;padding:0 2px;gap:1px;color:color-mix(in srgb,var(--cc-ink) 70%,var(--cc-day-accent,var(--cc-muted)));background:transparent;border:0;box-shadow:none}
+.cc-shell .cc-day .cc-day-events .cc-chip-text{writing-mode:vertical-rl;text-orientation:upright;white-space:nowrap;max-inline-size:5.2em;overflow:hidden;text-overflow:ellipsis;font:italic 18px/1.2 "Instrument Serif",Georgia,"Times New Roman","Songti SC",STSong,SimSun,serif;letter-spacing:.025em;padding-inline:.08em}
+.cc-shell[data-density=compact] .cc-day .cc-day-events .cc-chip-text{font-size:15px}
+.cc-day .cc-day-events .cc-chip:is(:hover,:focus-visible){color:var(--cc-ink)}
+.cc-day-events .cc-more{flex-basis:100%}
 
-/* 月历格里的标签：内容只有简称，颜色只表达「谁的事」，可读性优先于颜色编码。
-   所有事项都用同一种沉稳描边样式，只靠左侧圆点区分颜色 —— 以前的彩色实心块
-   十几行叠在一起像打翻的色卡，而且浅色块上的白字几乎看不清。 */
-.cc-chip{display:flex;align-items:center;gap:5px;width:100%;padding:1px 6px 1px 5px;border:1px solid color-mix(in srgb,var(--cc-chip,var(--cc-teal)) 26%,transparent);border-radius:6px;background:color-mix(in srgb,var(--cc-chip,var(--cc-teal)) 8%,#fff);color:var(--cc-ink);font-size:11px;line-height:1.5;text-align:left;overflow:hidden;transition:transform var(--cc-fast) var(--cc-ease),box-shadow var(--cc-fast) ease,background-color var(--cc-fast) ease}
-.cc-chip:hover{transform:translateY(-1px);box-shadow:0 3px 10px rgba(24,52,46,.14);background:color-mix(in srgb,var(--cc-chip,var(--cc-teal)) 14%,#fff)}
+/* 整个日期格承载紧急程度；事件名直接排在底色上，同日各事项仍可独立打开。 */
+.cc-shell .cc-chip{display:flex;align-items:baseline;gap:4px;width:100%;min-width:0;border:0;border-radius:0;padding:2px 1px;background:transparent;color:var(--cc-ink);text-align:left;font:500 13px/1.4 "cc-geist","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:.015em}
+.cc-chip-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc-chip:hover .cc-chip-text{text-decoration:underline;text-underline-offset:3px}
+.cc-chip.uncertain .cc-chip-text{text-decoration:underline dotted;text-underline-offset:3px}
+.cc-chip.demo .cc-chip-text{font-weight:400}
+.cc-chip[data-stale]::after{content:"○";font-size:10px;color:var(--cc-muted)}
+.cc-chip.end::after{content:"止";font-size:10px;color:var(--cc-body)}
+.cc-shell .cc-chip:focus-visible{outline-offset:-2px}
+.cc-chip-edge{flex:none;width:6px;height:6px;border-radius:50%;background:var(--cc-chip,var(--cc-teal))}
 .cc-chip[data-color="teal"],.cc-tag[data-color="teal"],.cc-tl-row[data-color="teal"]{--cc-chip:#168c78}
 .cc-chip[data-color="amber"],.cc-tag[data-color="amber"],.cc-tl-row[data-color="amber"]{--cc-chip:#a2741f}
 .cc-chip[data-color="rose"],.cc-tag[data-color="rose"],.cc-tl-row[data-color="rose"]{--cc-chip:#b05063}
@@ -221,15 +252,6 @@
 .cc-chip[data-color="sky"],.cc-tag[data-color="sky"],.cc-tl-row[data-color="sky"]{--cc-chip:#2f7fa8}
 .cc-chip[data-color="olive"],.cc-tag[data-color="olive"],.cc-tl-row[data-color="olive"]{--cc-chip:#6c7f34}
 .cc-chip[data-color="slate"],.cc-tag[data-color="slate"],.cc-tl-row[data-color="slate"]{--cc-chip:#5b6d76}
-.cc-chip.uncertain{background:color-mix(in srgb,var(--cc-chip,var(--cc-teal)) 4%,#fff);border-style:dashed;border-color:color-mix(in srgb,var(--cc-chip,var(--cc-teal)) 42%,transparent)}
-.cc-chip.demo{background:transparent;border:1px dashed var(--cc-line-strong);color:var(--cc-muted)}
-.cc-chip-edge{flex:none;width:6px;height:6px;border-radius:50%;background:var(--cc-chip,var(--cc-teal))}
-.cc-chip.end .cc-chip-edge{border-radius:1px;width:5px;height:9px}
-.cc-chip[data-edge] .cc-chip-edge{animation:cc-dot .3s var(--cc-ease) both}
-.cc-chip-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;letter-spacing:.01em}
-/* 核验过期的日期不该和刚查过的一样可信：文字退成次要色，右边加一个空心点 */
-.cc-chip[data-stale] .cc-chip-text{color:var(--cc-muted);font-weight:400}
-.cc-chip[data-stale]::after{content:"";flex:none;width:4px;height:4px;border-radius:50%;border:1px solid var(--cc-muted);opacity:.75}
 .cc-verify-hint{margin:0 0 14px;padding:8px 11px;border-radius:8px;border:1px dashed color-mix(in srgb,var(--cc-line-strong) 75%,transparent);color:var(--cc-muted);font-size:12px;line-height:1.6}
 .cc-verify-hint[data-state="stale"]{border-color:color-mix(in srgb,var(--cc-l4-line) 55%,transparent);color:color-mix(in srgb,var(--cc-l4-line) 75%,var(--cc-ink));background:color-mix(in srgb,var(--cc-l4) 32%,transparent)}
 .cc-verify-hint[data-state="cooling"]{border-color:color-mix(in srgb,var(--cc-l3-line) 45%,transparent);background:color-mix(in srgb,var(--cc-l3) 26%,transparent)}
@@ -328,7 +350,10 @@
 
 /* ---------- 缩略图 ---------- */
 .cc-thumb{display:block;border-radius:9px;object-fit:cover;background:#e8eff0;flex:none}
-.cc-thumb.placeholder{display:grid;place-items:center;color:#fff;font-weight:600;letter-spacing:.02em}
+.cc-thumb.placeholder[data-mark]{display:grid;place-items:center;padding:3px;box-sizing:border-box;overflow:hidden;color:var(--cc-green);background:var(--cc-green-soft);border:1px solid var(--cc-line-strong);border-radius:5px;font-weight:600;text-align:center}
+.cc-thumb.placeholder[data-mark] span{max-width:100%;line-height:1.25;text-wrap:balance;overflow-wrap:anywhere}
+.cc-thumb.placeholder[data-mark=han] span{font-family:STZhongsong,"Songti SC",serif}
+.cc-thumb.placeholder.row[data-mark=han] span{font-size:12px}.cc-thumb.placeholder.row[data-mark=latin] span{font:650 10px/1.2 cc-geist,system-ui,sans-serif;letter-spacing:-.03em}
 .cc-thumb.placeholder[data-color="teal"]{background:linear-gradient(140deg,#1b9a83,#0f6a5a)}
 .cc-thumb.placeholder[data-color="amber"]{background:linear-gradient(140deg,#c4913a,#8d6119)}
 .cc-thumb.placeholder[data-color="rose"]{background:linear-gradient(140deg,#c2697a,#8e3d4e)}
@@ -399,6 +424,18 @@
 .cc-dialog.editor{width:min(760px,100%)}
 .cc-dialog-head{position:relative;display:flex;flex-direction:column;gap:8px;padding:18px 20px 12px}
 .cc-dialog-head .cc-tag{align-self:flex-start}
+/* The rods track the moving paper edges; the inscription itself never stretches. */
+.cc-scroll-title{position:relative;margin:8px 0;pointer-events:none;animation:cc-scroll-settle 1s ease-out both}
+.cc-scroll-paper{display:grid;place-items:center;min-height:138px;padding:12px 0;background:linear-gradient(90deg,#d9c8a5,#f5ead2 9%,#faf3e1 48%,#eee0c5 90%,#d5bf99);border-block:1px solid #c8b590;animation:cc-scroll-open .85s cubic-bezier(.23,.73,.24,1) both}
+.cc-scroll-title-calligraphy{writing-mode:vertical-rl;text-orientation:upright;white-space:nowrap;color:#584836;font:normal 26px/1.3 STXingkai,"华文行楷","Xingkai SC",KaiTi,"Kaiti SC",cursive;letter-spacing:.1em;animation:cc-scroll-ink .6s .47s ease-out both}
+.cc-scroll-rod{position:absolute;inset-block:-4px;width:9px;border-radius:4px;background:linear-gradient(90deg,#594635,#ad9172 36%,#765d44 68%,#493c2e);box-shadow:1px 2px 3px #40312033}
+.cc-scroll-rod.left{left:0;animation:cc-scroll-left .85s cubic-bezier(.23,.73,.24,1) both}.cc-scroll-rod.right{right:0;animation:cc-scroll-right .85s cubic-bezier(.23,.73,.24,1) both}
+@keyframes cc-scroll-left{from{left:calc(50% - 9px)}}@keyframes cc-scroll-right{from{right:calc(50% - 9px)}}
+@keyframes cc-scroll-open{from{clip-path:inset(0 50%)}to{clip-path:inset(0)}}
+@keyframes cc-scroll-settle{from{transform:translateY(-7px)}to{transform:none}}
+@keyframes cc-scroll-ink{from{clip-path:inset(0 0 100%);opacity:.25}to{clip-path:inset(0);opacity:1}}
+.cc-dialog-head #cc-detail-title{overflow-wrap:anywhere}
+@media(prefers-reduced-motion:reduce){.cc-dialog .cc-scroll-title,.cc-dialog .cc-scroll-title *{animation:none!important}}
 .cc-dialog-head .icon-button{position:absolute;top:14px;right:14px}
 .cc-dialog-head h2{margin:0;font-size:19px;line-height:1.35;padding-right:40px}
 .cc-dialog-alias{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:10px;background:var(--cc-teal-soft);font-size:11.5px;color:var(--cc-body)}
@@ -535,7 +572,7 @@
 }
 @media(max-width:420px){
   .cc-grid{grid-auto-rows:minmax(56px,auto)}
-  .cc-chip .cc-chip-text{font-size:9.5px}
+  .cc-chip .cc-chip-text{font-size:10px}
 }
 
 /* ---------- 深色主题：只换表面与文字令牌 ---------- */
@@ -552,13 +589,12 @@
   }
   .cc-shell{background:var(--cc-paper);color:var(--cc-ink)}
   .cc-sidebar{background:#0e1917}
-  .cc-chip,.cc-tag{background:color-mix(in srgb,var(--cc-chip,var(--cc-teal)) 20%,#0f1c19);color:#eaf5f1;border-color:color-mix(in srgb,var(--cc-chip,var(--cc-teal)) 38%,transparent)}
+  .cc-tag{background:color-mix(in srgb,var(--cc-chip,var(--cc-teal)) 20%,#0f1c19);color:#eaf5f1;border-color:color-mix(in srgb,var(--cc-chip,var(--cc-teal)) 38%,transparent)}
   /* 档期未定条与空月提示都是「白底卡片」，深色下必须显式换底，否则字压在自己身上看不见 */
   .cc-floating,.cc-grid-empty{background:color-mix(in srgb,var(--cc-surface) 82%,#0f1c19);border-color:var(--cc-line-strong)}
   .cc-floating-chip{background:var(--cc-surface);border-color:color-mix(in srgb,var(--cc-chip,var(--cc-teal)) 42%,transparent);color:var(--cc-ink)}
   .cc-floating-chip.uncertain{background:transparent}
   .cc-floating-chip[data-level="4"]{background:color-mix(in srgb,var(--cc-l4) 55%,var(--cc-surface))}
-  .cc-chip:hover{background:color-mix(in srgb,var(--cc-chip,var(--cc-teal)) 30%,#0f1c19)}
   .cc-chip.uncertain,.cc-chip.demo,.cc-tag.certificate{background:transparent}
   .cc-day.outside{background:#0f1816}
   .cc-day:hover{filter:brightness(1.08)}

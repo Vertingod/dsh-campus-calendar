@@ -1,5 +1,6 @@
 import { StarButton, maybeRemindStar } from './star-entry.js'
 import React from 'react'
+import fontFaces from './font-faces.css'
 import styles from './styles.css'
 import { buildMonthIndex, filterItems, monthFloating, scoreFit, tagColor } from './domain/filter.js'
 import { itemAlias } from './domain/alias.js'
@@ -213,7 +214,11 @@ function Thumb({ item, size = 'card' }) {
   const color = tagColor(item)
   React.useEffect(() => { setBroken(false) }, [item.id, item.imageUrl])
   if (!item.imageUrl || broken) {
-    return h('div', { className: `cc-thumb placeholder ${size}`, 'data-color': color, 'aria-hidden': true }, h('span', null, (item.title || '?').trim().slice(0, 1)))
+    const tidy = value => String(value || '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+]+$/gu, '')
+    const label = tidy(itemAlias(item).alias) || tidy(itemAlias({ ...item, alias: '' }).alias) || tidy(item.title) || (item.category === 'certificate' ? '证书' : '赛事')
+    const latin = /^[A-Za-z0-9+._-]+$/.test(label)
+    const mark = Array.from(label).slice(0, 6).join('')
+    return h('div', { className: `cc-thumb placeholder ${size}`, 'data-mark': latin ? 'latin' : 'han', 'aria-hidden': true }, h('span', null, mark))
   }
   return h('img', { className: `cc-thumb ${size}`, src: item.imageUrl, alt: `${item.title} 宣传图`, loading: 'lazy', referrerPolicy: 'no-referrer', onError: () => setBroken(true) })
 }
@@ -261,6 +266,24 @@ function App({ onAsk }) {
   const [askError, setAskError] = React.useState('')
   const [suggestions, setSuggestions] = React.useState([])
   const [hover, setHover] = React.useState(null)
+  const previewEvents = (item, node) => ({
+    onPointerEnter: event => {
+      if (event.pointerType !== 'mouse' || selected) return
+      const rect = event.currentTarget.getBoundingClientRect()
+      const width = Math.min(248, window.innerWidth - 24)
+      const x = rect.left >= width + 24 ? rect.left - width - 10 : Math.max(12, Math.min(rect.right + 10, window.innerWidth - width - 12))
+      setHover({ item, node, x, y: Math.max(12, Math.min(rect.top, window.innerHeight - 146)) })
+    },
+    onPointerLeave: () => setHover(null),
+    onPointerDown: () => setHover(null),
+    onClick: () => { setHover(null); setSelected(item) },
+  })
+  React.useEffect(() => {
+    if (!hover) return
+    const dismiss = () => setHover(null)
+    window.addEventListener('scroll', dismiss, true); window.addEventListener('resize', dismiss); window.addEventListener('blur', dismiss)
+    return () => { window.removeEventListener('scroll', dismiss, true); window.removeEventListener('resize', dismiss); window.removeEventListener('blur', dismiss) }
+  }, [hover])
   const [memoDraft, setMemoDraft] = React.useState(null)
   const [eventDraft, setEventDraft] = React.useState(null)
   const [duplicates, setDuplicates] = React.useState([])
@@ -338,7 +361,7 @@ function App({ onAsk }) {
   const items = state?.items || []
   /**
    * 展示层按「一个赛事 = 一张卡」渲染：同一赛事被写成多条记录时只在月历里出现一次，
-   * 点开能看到全部记录。数据本身一条都没删——要真删，走数据维护里的「删除重复记录」。
+   * 点开能看到全部记录。用户可在详情中删除事项，也可在数据维护里编辑或清理记录。
    */
   const { views, viewById, cardsOf } = React.useMemo(() => buildViews(items), [items])
   const filtersKey = JSON.stringify(filters)
@@ -414,6 +437,19 @@ function App({ onAsk }) {
       })
     }
     catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  const deleteItem = async item => {
+    if (item.demo || !window.confirm(`删除“${item.title}”？删掉后有 8 秒可以撤销。`)) return
+    try {
+      setState(await api(`items/${encodeURIComponent(item.id)}`, { method: 'DELETE' }))
+      setSelected(null)
+      setEditing(null)
+      notify('事项已删除')
+      const snapshot = item
+      offerUndo(`已删除「${snapshot.title}」· 8 秒内可以撤销`, async () => {
+        setState(await api('items', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ item: snapshot }) }))
+      })
+    } catch (e) { setError(e.message) }
   }
   const toggleFavorite = async item => {
     const favorites = state.favorites.includes(item.id) ? state.favorites.filter(id => id !== item.id) : [...state.favorites, item.id]
@@ -602,12 +638,10 @@ function App({ onAsk }) {
       'data-node': node.type,
       'data-edge': edge || undefined,
       'data-stale': stale ? 'true' : undefined,
-      onClick: () => setSelected(item),
-      onFocus: event => setHover({ item, node, x: 260, y: clampY(event.currentTarget) }),
-      onBlur: () => setHover(null),
+      ...previewEvents(item, node),
       title: `${item.title} · ${NODE_LABELS[node.type] || node.type}${edgeText ? `（${edgeText}）` : ''} · ${confidence.label}${stale ? ' · 日期很久没核对了' : ''}`,
       'aria-label': `${item.title}，${NODE_LABELS[node.type] || node.type}，${nodeRangeText(node)}${edgeText ? `，${edgeText}` : ''}，${confidence.label}`,
-    }, h('span', { className: 'cc-chip-edge', 'aria-hidden': true }), h('span', { className: 'cc-chip-text' }, alias))
+    }, h('span', { className: 'cc-chip-text' }, alias))
   }
   // 一格被多个事项覆盖时只染一次色：取最紧急的节点等级；截止日一律按最高等级算。
   // 用户手动标的 level 优先于按节点类型推断出来的默认档 —— 那是他自己对这个日子的判断。
@@ -736,9 +770,7 @@ function App({ onAsk }) {
         key: item.id,
         className: `cc-tl-row ${entry.kind}`,
         'data-color': tagColor(item),
-        onClick: () => setSelected(item),
-        onFocus: event => setHover({ item, node: entry.node, x: 260, y: clampY(event.currentTarget) }),
-        onBlur: () => setHover(null),
+        ...previewEvents(item, entry.node),
       },
         h('span', { className: 'cc-tl-date' }, h('strong', null, when), h('small', null, entry.kind === 'dated' && nodes.length > 1 ? `${nodes.length} 个节点` : '')),
         h(Thumb, { item, size: 'row', key: 'thumb' }),
@@ -784,7 +816,9 @@ function App({ onAsk }) {
   const yearMode = h('section', { className: 'cc-year', 'aria-label': `${yearView.year} 年总览` },
     h('div', { className: 'cc-year-head' },
       h('div', null,
+        h('span', { className: 'cc-annual-kicker' }, '赛事与证书 · 年度赛历'),
         h('h2', null, `${yearView.year} 年`),
+        h('div', { className: 'cc-annual-strip', 'aria-label': '各月有安排的天数' }, yearView.months.map(({ index, marks }) => h('button', { key: index, type: 'button', 'aria-label': `${index + 1}月，${marks.size}天有安排`, title: `${index + 1}月 · ${marks.size} 天有安排`, onClick: () => { setMonth(new Date(yearView.year, index, 1)); setMode('month') } }, h('i', { style: {height: `${3 + 25 * marks.size / Math.max(1, ...yearView.months.map(m => m.marks.size))}px`}, 'data-active': !!marks.size }), h('small', null, index + 1)))),
         h('p', null, yearView.busy ? `这一年有 ${yearView.busy} 天排了事，点某个月就跳到那个月的月历。` : '这一年还没有落到具体日子的安排。')),
       h('div', { className: 'cc-year-actions' },
         h('button', { type: 'button', className: 'icon-button', 'aria-label': '上一年', onClick: () => setMonth(new Date(yearView.year - 1, month.getMonth(), 1)) }, h(Icon, { name: 'back' })),
@@ -793,13 +827,13 @@ function App({ onAsk }) {
     h('div', { className: 'cc-year-grid' },
       yearView.months.map(({ index, cells, marks }) => h('div', { key: index, className: `cc-year-month ${index === month.getMonth() ? 'current' : ''}` },
         h('button', { type: 'button', className: 'cc-year-label', onClick: () => { setMonth(new Date(yearView.year, index, 1)); setMode('month') } }, `${index + 1} 月`),
+        h('small', { className: 'cc-annual-count', 'data-active': !!marks.size }, marks.size ? `${marks.size} 天有安排` : '暂无安排'),
+        h('div', { className: 'cc-annual-week', 'aria-hidden': true }, Array.from('一二三四五六日', d => h('span', {key:d}, d))),
         h('div', { className: 'cc-year-days' }, cells.map(yearDayCell(yearView.year, index, marks)))))))
   const hoverCard = hover ? h('div', { className: 'cc-hover-card', 'aria-hidden': true, style: { top: `${hover.y}px`, left: `${hover.x}px` } },
-    h(Thumb, { item: hover.item, size: 'wide' }),
     h('strong', null, hover.item.title),
-    h('span', { className: 'cc-hover-meta' }, `${NODE_LABELS[hover.node?.type] || '关键节点'} · ${nodeRangeText(hover.node || {})} · ${confidenceLabel(hover.item, hover.node || {}).label}`),
-    h('p', null, hover.item.organizer || '未填写主办方'),
-    h('span', { className: 'cc-hover-more' }, '点击查看完整节点与来源')) : null
+    h('span', { className: 'cc-hover-meta' }, `${NODE_LABELS[hover.node?.type] || '关键节点'} · ${nodeRangeText(hover.node || {})}`),
+    h('span', { className: 'cc-hover-more' }, '点击事件查看详情')) : null
   const conversationHint = view === 'calendar' ? h('aside', { className: 'cc-conversation-hint', 'aria-label': '用对话生成日历' },
     h('div', null,
       h('strong', null, '让 Agent 生成属于我的日历'),
@@ -857,14 +891,14 @@ function App({ onAsk }) {
   const profileSetup = !profile.major && view === 'calendar' ? h('div', { className: 'cc-profile-banner' }, h('div', null, h('strong', null, '先完善个人档案'), h('p', null, '填写专业与关注方向，筛出更适合你的事项。')), h('button', { className: 'cc-button primary', onClick: () => setView('manage') }, '设置档案')) : null
   const blankItem = () => ({ id: '', title: '', category: 'competition', description: '', organizer: '', eligibility: '', majors: [], interests: [], years: [], regions: [], registrationStatus: 'unknown', sourceUrl: '', verifiedAt: '', notes: '', demo: false, nodes: [{ id: crypto.randomUUID(), type: 'registration', start: null, end: null, confidence: 'unknown', note: '' }] })
   const manage = view === 'manage' ? h(ManageView, { state, profile, busy, error, duplicates, onMerge: mergeDuplicates, onSaveProfile: patchProfile, onEdit: item => setEditing(item || blankItem()), onImport: () => importRef.current?.click(), onExport: () => exportFile('json') }) : null
-  const detail = selected && h(Detail, { item: selected, cards: cardsOf.get(selected) || [selected], profile, busy, favorite: (cardsOf.get(selected) || [selected]).some(card => state.favorites.includes(card.id)), reminder: (cardsOf.get(selected) || [selected]).some(card => state.reminders.includes(card.id)), onClose: () => setSelected(null), onFavorite: () => toggleFavorite(selected), onReminder: () => toggleReminder(selected), onEdit: () => { setEditing(selected); setSelected(null) }, onUngroup: cardsOf.get(selected)?.length > 1 ? () => ungroup(selected) : null, onLevel: setLevel })
-  const itemEditor = editing && h(ItemEditor, { item: editing, busy, onClose: () => setEditing(null), onSave: saveItem, onDelete: async item => { if (!window.confirm(`删除“${item.title}”？删掉后会有一条通知，8 秒内可以撤销。`)) return; try { setState(await api(`items/${encodeURIComponent(item.id)}`, { method: 'DELETE' })); setEditing(null); notify('事项已删除'); const snapshot = item; offerUndo(`已删除「${snapshot.title}」`, async () => { setState(await api('items', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ item: snapshot }) })) }) } catch (e) { setError(e.message) } } })
+  const detail = selected && h(Detail, { item: selected, cards: cardsOf.get(selected) || [selected], profile, busy, favorite: (cardsOf.get(selected) || [selected]).some(card => state.favorites.includes(card.id)), reminder: (cardsOf.get(selected) || [selected]).some(card => state.reminders.includes(card.id)), onClose: () => setSelected(null), onFavorite: () => toggleFavorite(selected), onReminder: () => toggleReminder(selected), onEdit: () => { setEditing(selected); setSelected(null) }, onUngroup: cardsOf.get(selected)?.length > 1 ? () => ungroup(selected) : null, onDelete: () => deleteItem(selected), onLevel: setLevel })
+  const itemEditor = editing && h(ItemEditor, { item: editing, busy, onClose: () => setEditing(null), onSave: saveItem, onDelete: deleteItem })
 
   if (loading && !state) return h('div', { className: 'cc-shell cc-state', role: 'status' }, '正在读取本地日历…')
   if (error && !state) return h('div', { className: 'cc-shell cc-state' }, h('h1', null, '无法读取日历'), h('p', null, error), h('button', { className: 'cc-button primary', onClick: load }, '重试'))
 
   return h('div', { className: 'cc-shell', 'data-density': density },
-    h('style', null, styles),
+    h('style', null, fontFaces + styles),
     h('aside', { className: 'cc-sidebar' }, h('div', { className: 'cc-brand' }, h('span', { className: 'cc-brand-mark' }, 'C'), h('span', null, h('strong', null, '校历'), h('small', null, '赛事与证书'))), navigation, h('div', { className: 'cc-sidebar-foot' }, h('span', { className: 'cc-local-dot' }), '本地数据 · 手动维护')),
     h('main', { className: 'cc-main' }, h('header', { className: 'cc-topbar' }, h('div', null, h('p', { className: 'cc-eyebrow' }, 'CAMPUS OPPORTUNITIES'), h('h1', null, headerTitle)), h('div', { className: 'cc-top-actions' }, h(StarButton, { className: 'cc-button' }), h('button', { className: 'cc-button cc-refresh', onClick: () => load(), disabled: loading, 'aria-label': loading ? '正在刷新日历' : '刷新日历', title: '刷新日历' }, h('span', { 'aria-hidden': true }, loading ? '…' : '↻')), h('button', { className: 'cc-button', onClick: () => exportFile('ics') }, '导出 ICS'), view !== 'manage' && h('button', { className: 'cc-button primary', onClick: () => setEditing(blankItem()) }, h(Icon, { name: 'plus' }), '新增事项'))),
       error && h('div', { className: 'cc-alert', role: 'alert' }, error, h('button', { onClick: () => setError(''), 'aria-label': '关闭提示' }, h(Icon, { name: 'close' }))),
@@ -888,9 +922,9 @@ function App({ onAsk }) {
 
 function ManageView({ state, profile, busy, error, duplicates = [], onMerge, onSaveProfile, onEdit, onImport, onExport }) {
   // 档案草稿以「已保存档案 + 本地改动」派生：保存失败时改动仍在，宿主返回成功后随 profile 更新清空
-  const savedProfile = React.useMemo(() => ({ ...profile, interests: [...(profile.interests || [])], types: [...(profile.types || [])] }), [profile.major, profile.year, profile.province, (profile.interests || []).join('\u0000'), (profile.types || []).join('\u0000')])
+  const savedProfile = React.useMemo(() => ({ ...profile, interests: [...(profile.interests || [])], types: [...(profile.types || [])], goals: [...(profile.goals || [])] }), [profile.major, profile.year, profile.province, (profile.interests || []).join('\u0000'), (profile.types || []).join('\u0000'), (profile.goals || []).join('\u0000')])
   const [changes, setChanges] = React.useState({})
-  React.useEffect(() => { setChanges({}) }, [profile.major, profile.year, profile.province, (profile.interests || []).join('\u0000'), (profile.types || []).join('\u0000')])
+  React.useEffect(() => { setChanges({}) }, [profile.major, profile.year, profile.province, (profile.interests || []).join('\u0000'), (profile.types || []).join('\u0000'), (profile.goals || []).join('\u0000')])
   const draft = { ...savedProfile, ...changes }
   const setField = (key, value) => setChanges(current => ({ ...current, [key]: value }))
   const toggleField = (key, value) => setChanges(current => {
@@ -901,10 +935,11 @@ function ManageView({ state, profile, busy, error, duplicates = [], onMerge, onS
     h('section', { className: 'cc-section' }, h('div', { className: 'cc-section-head' }, h('div', null, h('h2', null, '个人档案'), h('p', null, '档案用于计算适配度，数据仅存本机。')), h('button', { className: 'cc-button primary', disabled: busy, onClick: () => onSaveProfile(draft) }, '保存档案')),
       h('div', { className: 'cc-profile-form' }, h('label', { className: 'cc-field' }, h('span', null, '专业（可搜索或自定义）'), h('input', { list: 'cc-major-options', value: draft.major || '', maxLength: 100, onChange: event => setField('major', event.target.value), placeholder: '输入或选择专业' }), h('datalist', { id: 'cc-major-options' }, majors.map(value => h('option', { key: value, value })))), h('label', { className: 'cc-field' }, h('span', null, '年级'), h('select', { value: draft.year || '', onChange: event => setField('year', event.target.value) }, [['', '请选择'], ...['大一', '大二', '大三', '大四', '研一', '研二', '研三', '博士'].map(value => [value, value])].map(([value, label]) => h('option', { key: value, value }, label)))), h('label', { className: 'cc-field' }, h('span', null, '学校所在省份'), h('select', { value: draft.province || '', onChange: event => setField('province', event.target.value) }, [['', '请选择'], ...provinces.map(value => [value, value])].map(([value, label]) => h('option', { key: value, value }, label))))),
       h('fieldset', { className: 'cc-choice-set' }, h('legend', null, '关注方向'), h('div', { className: 'cc-choice-grid' }, directions.map(value => h('label', { key: value }, h('input', { type: 'checkbox', checked: (draft.interests || []).includes(value), onChange: () => toggleField('interests', value) }), h('span', null, value))))),
+      h('label', { className: 'cc-field cc-span-all' }, h('span', null, '用户目标（逗号或顿号分隔）'), h('input', { value: (draft.goals || []).join('、'), maxLength: 500, onChange: event => setField('goals', splitList(event.target.value)), placeholder: '例如：打进国赛、准备六级、找安全方向实习' })),
       h('fieldset', { className: 'cc-choice-set' }, h('legend', null, '感兴趣的类型'), h('div', { className: 'cc-choice-grid' }, [['competition', '赛事'], ['certificate', '证书考试']].map(([value, label]) => h('label', { key: value }, h('input', { type: 'checkbox', checked: (draft.types || []).includes(value), onChange: () => toggleField('types', value) }), h('span', null, label))))), error && h('p', { className: 'cc-inline-error', role: 'alert' }, error)),
     // 重复记录：同一赛事被写成多条时，先把「合并」摆出来，而不是让用户自己在几十行里找
     h('section', { className: 'cc-section' },
-      h('div', { className: 'cc-section-head' }, h('div', null, h('h2', null, '重复记录'), h('p', null, duplicates.length ? `发现 ${duplicates.length} 组看起来是同一个赛事的记录：合并后月历只出现一次，节点全部保留。` : '没有发现可以合并的重复记录。同一年只保留一条，场次型考试（CSP、软考、四六级）不在此列。')), duplicates.length ? h('button', { className: 'cc-button primary', disabled: busy, onClick: () => onMerge() }, '全部合并') : null),
+      h('div', { className: 'cc-section-head' }, h('div', null, h('h2', null, '重复记录'), h('p', null, duplicates.length ? `发现 ${duplicates.length} 组看起来是同一个赛事的记录：合并后月历只出现一次，保留不同日期节点，并删除完全相同的节点。` : '没有发现可以合并的重复记录。不同届、不同场次会保留，不会被自动删除。')), duplicates.length ? h('button', { className: 'cc-button primary', disabled: busy, onClick: () => onMerge() }, '全部合并') : null),
       duplicates.length ? h('div', { className: 'cc-dupe-list' }, duplicates.map((plan, index) => h('div', { className: 'cc-dupe-row', key: plan.key || index }, h('div', null, h('strong', null, plan.title || plan.titles?.[0] || '未命名'), h('small', null, `${(plan.ids || []).length} 条记录 · ${plan.nodeCount || 0} 个节点 · ${plan.labels?.join(' / ') || ''}`), h('ul', null, (plan.titles || []).map((title, row) => h('li', { key: row }, title)))), h('button', { className: 'cc-button', disabled: busy, onClick: () => onMerge(plan.key ? [plan.key] : undefined) }, '合并这组')))) : null),
     h('section', { className: 'cc-section' }, h('div', { className: 'cc-section-head' }, h('div', null, h('h2', null, '数据维护'), h('p', null, '录入可追溯来源的数据，或备份本地 JSON。')), h('div', { className: 'cc-row-actions' }, h('button', { className: 'cc-button', onClick: onImport }, '导入 JSON'), h('button', { className: 'cc-button', onClick: onExport }, '导出 JSON'), h('button', { className: 'cc-button primary', onClick: () => onEdit(null) }, h(Icon, { name: 'plus' }), '新增事项'))),
       h('div', { className: 'cc-data-list' }, state.items.map(item => h('div', { className: 'cc-data-row', key: item.id }, h('span', { className: `cc-tag ${item.category}`, 'data-color': tagColor(item) }, item.category === 'competition' ? '赛事' : '证书'), h('strong', null, item.title), h('span', { className: 'cc-confidence' }, confidenceLabel(item, item.nodes?.[0] || {}).label), h('button', { className: 'icon-button', 'aria-label': `编辑${item.title}`, onClick: () => onEdit(item) }, h(Icon, { name: 'edit' }))))),
@@ -912,7 +947,7 @@ function ManageView({ state, profile, busy, error, duplicates = [], onMerge, onS
   )
 }
 
-function Detail({ item, cards = [], profile, favorite, reminder, onClose, onFavorite, onReminder, onEdit, onUngroup, onLevel, busy }) {
+function Detail({ item, cards = [], profile, favorite, reminder, onClose, onFavorite, onReminder, onEdit, onDelete, onUngroup, onLevel, busy }) {
   const fit = scoreFit(item, profile)
   const today = todayIso()
   const marks = item.nodes || []
@@ -924,10 +959,12 @@ function Detail({ item, cards = [], profile, favorite, reminder, onClose, onFavo
     : verify.state === 'fresh' ? `${item.verifiedAt}（${verify.days} 天前）`
       : `${item.verifiedAt}（${verify.days} 天前，该重新核对）`
   return h('div', { className: 'cc-overlay', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget) onClose() } }, h('section', { className: 'cc-dialog', role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'cc-detail-title', ref: dialogRef, tabIndex: -1 },
-    h('div', { className: 'cc-dialog-head' }, h('span', { className: `cc-tag ${item.category}`, 'data-color': tagColor(item) }, item.category === 'competition' ? '赛事' : '证书'), h('button', { className: 'icon-button', onClick: onClose, 'aria-label': '关闭详情' }, h(Icon, { name: 'close' })), h('h2', { id: 'cc-detail-title' }, item.title),
+    h('div', { className: 'cc-dialog-head' }, h('span', { className: `cc-tag ${item.category}`, 'data-color': tagColor(item) }, item.category === 'competition' ? '赛事' : '证书'), h('button', { className: 'icon-button', onClick: onClose, 'aria-label': '关闭详情' }, h(Icon, { name: 'close' })), h('div', { className: 'cc-scroll-title', key: item.id },
+        h('div', { className: 'cc-scroll-paper' }, h('span', { className: 'cc-scroll-title-calligraphy', lang: 'zh-CN' }, Array.from(shortName(item)).slice(0, 8).join(''))),
+        h('i', { className: 'cc-scroll-rod left', 'aria-hidden': true }), h('i', { className: 'cc-scroll-rod right', 'aria-hidden': true })),
+      h('h2', { id: 'cc-detail-title' }, item.title),
       item.demo && h('p', { className: 'cc-demo-notice' }, '这条是演示数据，不代表真实活动、近期报名或已核验安排')),
-    h(Thumb, { item, size: 'hero' }),
-    h('div', { className: 'cc-dialog-actions' }, h('button', { className: 'cc-button', onClick: onFavorite }, `${favorite ? '★' : '☆'} ${favorite ? '已收藏' : '收藏'}`), h('button', { className: 'cc-button', onClick: onReminder }, reminder ? '已设站内提醒' : '设置站内提醒'), h('button', { className: 'cc-button', onClick: onEdit }, '编辑')),
+    h('div', { className: 'cc-dialog-actions' }, h('button', { className: 'cc-button', onClick: onFavorite }, `${favorite ? '★' : '☆'} ${favorite ? '已收藏' : '收藏'}`), h('button', { className: 'cc-button', onClick: onReminder }, reminder ? '已设站内提醒' : '设置站内提醒'), h('button', { className: 'cc-button', onClick: onEdit }, '编辑'), !item.demo && h('button', { className: 'cc-button danger', 'aria-label': '删除事项', disabled: busy, onClick: onDelete }, '删除事项')),
     h('dl', { className: 'cc-detail-grid' }, [['简介', item.description], ['适合人群', [...(item.majors || []), ...(item.years || []), ...(item.interests || [])].join('、') || item.eligibility], ['主办方', item.organizer], ['承办 / 账号', item.artist], ['地点', item.venue], ['报名条件', item.eligibility], ['适配度', `${fit.score}% · ${fit.reasons.join('、') || '暂无匹配信息'}`], ['报名状态', REGISTRATION_LABELS[item.registrationStatus] || '未知'], ['最近核验', verifyText], ['备注', item.notes]].map(([label, value]) => h('div', { key: label }, h('dt', null, label), h('dd', null, value || '未提供')))),
     // 核验过期要说清楚该怎么办，不能只给一个灰字日期让用户自己算
     verify.state !== 'fresh' && h('p', { className: 'cc-verify-hint', 'data-state': verify.state }, verify.state === 'unknown'

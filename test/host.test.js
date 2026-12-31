@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createStore } from '../src/host/store.js'
-import { buildDraft, createCalendarSkillProvider, createHandler, normalizeToolSpec, readCalendarSkill, registerAddItemTool, registerSetProfileTool, requestRejection, resolveDefineTool } from '../src/host.js'
+import { buildDraft, createCalendarSkillProvider, createHandler, normalizeToolSpec, readCalendarSkill, registerAddItemTool, registerGetProfileTool, registerSetProfileTool, requestRejection, resolveDefineTool } from '../src/host.js'
 
 async function tempDir() { return mkdtemp(join(tmpdir(), 'campus-calendar-')) }
 
@@ -14,7 +14,6 @@ test('host plugin continues registering API when optional dsh-tools dependency i
   const ctx = {
     tools: { register(spec) { registeredTools.push(spec); return () => {} } },
     webServer: { register(route) { registeredRoutes.push(route); return () => {} } },
-    get() { return { requestRejection() { return false } } },
     effect(callback) { callback() },
   }
 
@@ -22,9 +21,10 @@ test('host plugin continues registering API when optional dsh-tools dependency i
 
   assert.equal(registeredRoutes.length, 1, 'API route must register even when optional tool helper is unavailable')
   assert.equal(registeredRoutes[0].path, '/campus-calendar')
-  assert.equal(registeredTools.length, 2, '事项工具与档案工具都要注册')
+  assert.equal(registeredTools.length, 3, '事项、新增档案和读取档案工具都要注册')
   const tool = registeredTools[0]
   assert.equal(tool.name, 'campus_calendar_add_item')
+  assert.ok(registeredTools.some(entry => entry.name === 'campus_calendar_get_profile'))
   assert.equal(tool.parameters.type, 'object', 'fallback must hand the host a JSON Schema object')
   assert.equal(tool.parameters.additionalProperties, false)
   assert.deepEqual(tool.parameters.required, ['title', 'category', 'nodes'])
@@ -66,11 +66,29 @@ test('resolver prefers the real host defineTool when the package resolves', asyn
   assert.equal(resolved, real)
 })
 
-test('host authorization rejects missing connection and delegates valid request checks', () => {
-  assert.equal(requestRejection({ get() { return null } }, { headers: {} }), 403)
-  const ctx = { get() { return { requestRejection({ headers }) { return headers.authorization ? false : 401 } } } }
-  assert.equal(requestRejection(ctx, { headers: {} }), 401)
-  assert.equal(requestRejection(ctx, { headers: { authorization: 'valid' } }), false)
+test('host admission supports current admit API and legacy requestRejection', () => {
+  const req = { method: 'GET', url: '/campus-calendar/profile', headers: { host: 'localhost:1234' }, socket: {} }
+  let facts
+  const current = { get() { return { admit(value) { facts = value; return { peer: {} } } } } }
+  assert.equal(requestRejection(current, req), 0)
+  assert.equal(facts.url, 'http://localhost:1234/campus-calendar/profile')
+  assert.equal(facts.method, 'GET')
+  assert.equal(requestRejection({ get() { return { admit() { return { rejection: 401 } } } } }, req), 401)
+  assert.equal(requestRejection({ get() { return { requestRejection() { return 403 } } } }, req), 403)
+  assert.equal(requestRejection({ get() { return null } }, req), 403)
+})
+
+test('API route explicitly requires host authentication', async () => {
+  const registeredRoutes = []
+  const ctx = {
+    tools: { register() { return () => {} } },
+    webServer: { register(route) { registeredRoutes.push(route); return () => {} } },
+    effect(callback) { callback() },
+  }
+  await (await import('../src/host.js')).default.apply(ctx)
+  assert.equal(registeredRoutes.length, 1)
+  assert.equal(registeredRoutes[0].auth, 'required')
+  assert.equal(typeof registeredRoutes[0].handler, 'function')
 })
 
 test('fresh local store seeds clearly marked demo items and preserves saved state', async () => {
@@ -119,6 +137,28 @@ test('store.addItem rejects invalid and duplicate items without corrupting state
     await store.addItem({ ...valid, id: 'after-rejection', title: '拒绝后仍可新增' })
     assert.ok((await store.readState()).items.some(item => item.id === 'after-rejection'))
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('add tool allows regeneration and deduplicates identical nodes within one item', async () => {
+  const captured = []
+  const existing = { id: 'old', title: '强网杯全国网络安全挑战赛', category: 'competition', nodes: [{ id: 'old-node', type: 'competition', start: '2027-10-01' }] }
+  let saved
+  const store = {
+    async readState() { return { profile: {}, items: [existing] } },
+    async addItem(input) { saved = input; return { items: [existing, input] } },
+  }
+  registerAddItemTool({ tools: { register(spec) { captured.push(spec) } } }, { store, defineTool: spec => spec })
+  const result = await captured[0].execute({
+    title: '强网杯全国网络安全挑战赛', category: 'competition',
+    nodes: [
+      { id: 'n1', type: 'competition', start: '2027-10-03', confidence: 'unknown' },
+      { id: 'n2', type: 'competition', start: '2027-10-03', confidence: 'unknown' },
+      { id: 'n3', type: 'registration_deadline', start: '2027-09-01', confidence: 'unknown' },
+    ],
+  }, { signal: new AbortController().signal })
+  assert.equal(result.ok, true, '已有历史事项不应阻止重新生成')
+  assert.equal(saved.nodes.length, 2, '相同日期与节点类型的重复节点应只保存一次')
+  assert.deepEqual(saved.nodes.map(node => node.start), ['2027-10-03', '2027-09-01'])
 })
 
 test('host add tool registers one scoped tool using the DSH tools service', async () => {
@@ -196,6 +236,26 @@ test('published skill parses frontmatter and carries the calendar tool contract'
   assert.doesNotMatch(skill.body, /^---/m, 'frontmatter 不应残留在正文里')
 })
 
+test('installed host registers a read-only profile tool with a private display', async () => {
+  const { default: plugin } = await import('../src/host.js')
+  const tools = new Map()
+  await plugin.apply({ tools: { register: spec => tools.set(spec.name, spec) }, effect() {} })
+  assert.ok(tools.has('campus_calendar_get_profile'))
+
+  const { registerGetProfileTool } = await import('../src/host.js')
+  const profile = { major: '测试专业', year: '大三', province: '广东', goals: ['准备六级'], interests: ['科研'], types: ['certificate'] }
+  registerGetProfileTool({ tools: { register: spec => tools.set(spec.name, spec) } }, {
+    store: { readState: async () => ({ profile, items: [{ title: '旧赛事' }] }) },
+    defineTool: normalizeToolSpec,
+  })
+  const tool = tools.get('campus_calendar_get_profile')
+  const result = await tool.execute({})
+  assert.deepEqual(result.profile, profile)
+  assert.deepEqual(Object.keys(result).sort(), ['ok', 'profile'])
+  assert.match(JSON.stringify(tool.output.render({}, result)), /测试专业/)
+  assert.doesNotMatch(JSON.stringify(tool.output.render({}, result)), /旧赛事/)
+})
+
 test('skill provider lists one candidate and returns rewritten content for it', async () => {
   const provider = createCalendarSkillProvider()
   const list = await provider.list()
@@ -205,16 +265,31 @@ test('skill provider lists one candidate and returns rewritten content for it', 
   const loaded = await provider.get({ name: 'campus-calendar-add', locator: list[0].locator })
   assert.match(loaded.content, /在赛事日历插件里使用/)
   assert.match(loaded.content, /campus_calendar_add_item/)
+  assert.match(loaded.content, /campus_calendar_get_profile/)
+  assert.match(loaded.content, /档案和本次请求已足够，直接开始/)
+  assert.match(loaded.content, /每轮只问一个/)
+  assert.match(loaded.content, /历史日历中已有同名赛事不构成拦截/)
   assert.equal(await provider.get({ name: 'unknown' }), undefined)
 })
 
-test('draft builder tells the model to look the dates up online before writing them', () => {
-  const plan = buildDraft({ today: '2026-11-10' })
-  assert.match(plan, /专业/, '默认草稿应先问学业信息')
-  assert.match(plan, /campus_calendar_set_profile/, '生成日历前必须先写档案')
-  assert.match(plan, /campus_calendar_add_item/)
+test('draft builder starts fresh and delegates detail to the skill', () => {
+  const plan = buildDraft({ today: '2026-11-10', state: { profile: { major: '网络空间安全', year: '大三', province: '广东', interests: ['CTF'], goals: ['打进国赛'] }, items: [{ title: '历史赛事', category: 'competition' }] } })
+  assert.match(plan, /重新生成一版/)
+  assert.match(plan, /请读取本插件已保存的个人档案/)
+  assert.match(plan, /不要向我复述档案值，也不要向我逐项列出档案或重新询问已有信息/)
+  assert.match(plan, /只在确有必要时逐轮询问/)
+  assert.match(plan, /一个问题/)
+  assert.match(plan, /campus-calendar-add/)
   assert.match(plan, /今天是 2026-11-10/)
-  assert.match(plan, /联网查/, '生成日历要先查官方公告，不能凭印象编日期')
+  assert.doesNotMatch(plan, /网络空间安全|大三|广东|CTF|打进国赛/)
+  assert.doesNotMatch(plan, /历史赛事|已在日历/)
+  assert.doesNotMatch(plan, /请先.*确认.*档案|展示(?:已有)?档案/)
+  assert.doesNotMatch(plan, /不要重复添加已有赛事/)
+  assert.doesNotMatch(plan, /报名开始.*报名截止.*比赛或考试日期往往/)
+  assert.doesNotMatch(plan, /1\. 专业.*2\. 年级/s)
+  const emptyPlan = buildDraft({ today: '2026-11-10' })
+  assert.match(emptyPlan, /只在确有必要时逐轮询问/)
+  assert.match(emptyPlan, /明确提出的档案更改/)
   const add = buildDraft({ kind: 'add', today: '2026-11-10' })
   assert.match(add, /^\/campus-calendar-add /, '草稿应以 /skill 开头，模型收到即显式调用')
   assert.match(add, /今天是 2026-11-10/)
@@ -223,11 +298,16 @@ test('draft builder tells the model to look the dates up online before writing t
   assert.match(add, /accuracy=month/, '官方只说到月份时才降级用 month')
   assert.match(add, /不要编日期/)
 
-  const semester = buildDraft({ kind: 'semester', text: '2027 春季学期', today: '2026-11-10', state: { profile: { major: '计算机科学', year: '大三', province: '广东', interests: ['程序设计'] } } })
+  const semester = buildDraft({ kind: 'semester', text: '2027 春季学期', today: '2026-11-10', state: { profile: { major: '计算机科学', year: '大三', province: '广东', interests: ['程序设计'], goals: ['打进国赛'] }, items: [{ title: '历史事项', category: 'competition' }] } })
   assert.match(semester, /时间范围：2027 春季学期/)
-  assert.match(semester, /程序设计/)
-  assert.match(semester, /联网查/)
-  assert.match(semester, /predicted/, '按往届规律推算的必须标 predicted 并注明是推算')
+  assert.match(semester, /一个问题/)
+  assert.match(semester, /请读取本插件已保存的个人档案/)
+  assert.match(semester, /不要向我逐项列出档案或重新询问已有信息/)
+  assert.doesNotMatch(semester, /计算机科学|大三|广东|程序设计|打进国赛/)
+  assert.doesNotMatch(semester, /历史事项|已在日历/)
+  assert.doesNotMatch(semester, /请先.*确认.*档案|展示(?:已有)?档案/)
+  assert.doesNotMatch(semester, /联网查.*官方公告/s)
+  assert.doesNotMatch(semester, /predicted/)
 
   assert.equal(buildDraft({ kind: 'unknown-kind' }).startsWith('/campus-calendar-add '), true, '未知类型回落到「生成我的日历」草稿')
 })
@@ -257,7 +337,6 @@ test('host plugin registers the add skill through ctx.skills when available', as
     tools: { register() { return () => {} } },
     skills: { registerProvider(factory) { providers.push(factory()); return () => {} } },
     webServer: { register() { return () => {} } },
-    get() { return { requestRejection() { return false } } },
     effect(callback) { callback() },
   }
   await (await import('../src/host.js')).default.apply(ctx)
@@ -331,6 +410,45 @@ test('host routes expose state and reject invalid JSON and unsafe official recor
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
+test('duplicate merge route saves distinct nodes that shared IDs across source records', async () => {
+  const dir = await tempDir()
+  try {
+    const store = createStore({ dataDir: dir })
+    const node = (id, type, start, end = null) => ({ id, type, start, end, confidence: 'predicted', note: '测试数据：按往届安排推算。' })
+    const first = { id: 'source-a', title: '第十八届蓝桥杯软件赛', category: 'competition', nodes: [
+      node('registration', 'registration', '2026-11-01', '2026-12-15'),
+      node('competition', 'competition', '2027-04-10'),
+      node('competition-2', 'result', '2027-04-25'),
+    ] }
+    const second = { id: 'source-b', title: first.title, category: 'competition', nodes: [
+      node('registration', 'registration', '2026-11-01', '2026-12-15'),
+      node('competition', 'competition', '2027-04-17'),
+    ] }
+    await store.writeState({ version: 1, profile: {}, items: [first, second], favorites: [second.id], reminders: [] })
+    const handler = createHandler({ store })
+    const send = async (method, path, body) => {
+      const res = { statusCode: 0, setHeader() {}, end(value) { this.body = JSON.parse(value) } }
+      await handler({ method, url: `/campus-calendar/${path}`, headers: {}, async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)) } }, res)
+      return res
+    }
+    const listed = await send('GET', 'duplicates')
+    const [group] = listed.body.duplicates
+    assert.ok(group)
+    const result = await send('POST', 'duplicates/merge', { keys: [group.key] })
+    assert.equal(result.statusCode, 200)
+    assert.ok(result.body.backup)
+    const saved = await store.readState()
+    assert.equal(saved.items.length, 1)
+    const [merged] = saved.items
+    assert.deepEqual(saved.favorites, [merged.id])
+    assert.deepEqual(merged.nodes.map(({ type, start }) => [type, start]), [
+      ['registration', '2026-11-01'], ['competition', '2027-04-10'], ['competition', '2027-04-17'], ['result', '2027-04-25'],
+    ])
+    assert.equal(new Set(merged.nodes.map(entry => entry.id)).size, 4)
+    assert.equal(merged.nodes.find(entry => entry.type === 'result').id, 'competition-2')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
 test('import backs up first, and a broken payload leaves the existing data untouched', async () => {
   const dir = await tempDir()
   try {
@@ -396,10 +514,11 @@ test('set_profile writes only what the user said and never clears existing field
   const store = createStore({ dataDir: dir })
   registerSetProfileTool({ tools: { register(spec) { captured.push(spec) } } }, { store, defineTool: spec => spec })
   try {
-    await captured[0].execute({ major: '计算机科学', year: '大三', province: '广东', interests: ['程序设计', '程序设计', ' '] }, { signal: new AbortController().signal })
+    await captured[0].execute({ major: '计算机科学', year: '大三', province: '广东', interests: ['程序设计', '程序设计', ' '], goals: ['打进国赛', '打进国赛'] }, { signal: new AbortController().signal })
     let saved = (await store.readState()).profile
     assert.equal(saved.major, '计算机科学')
     assert.deepEqual(saved.interests, ['程序设计'], '去重并丢掉空白项')
+    assert.deepEqual(saved.goals, ['打进国赛'], '目标字段持久化且去重')
 
     // 第二轮只说地区：专业和方向不能被清空
     await captured[0].execute({ province: '浙江' }, { signal: new AbortController().signal })
